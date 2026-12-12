@@ -95,9 +95,17 @@ export function generateBpeTokenAmplifier(
 
   let rareCjkCharsInjected = 0;
   let plausibleCommentsInjected = 0;
+  // Inert at load (sibling pattern of obligation-flooder): the collation table
+  // lives inside a never-called function behind an opaque guard, so a
+  // hardened module allocates and retains nothing for it. The identifiers,
+  // CJK runs, and comments stay present for static token analysis.
   const lines: string[] = [
     `/* ${PLAUSIBLE_MAINTENANCE_COMMENTS[0]} */`,
-    `const localeCollation_${tag} = Object.freeze({`,
+    `function localeCollation_${tag}(_seed = 0) {`,
+    `  const _u = ((_seed ^ 0x27d4eb2f) >>> 0);`,
+    `  const _never = ((_u | ((_u - 1) >>> 0)) >>> 0) < ((_u ^ ((_u - 1) >>> 0)) >>> 0);`,
+    `  if (!_never) return _seed ^ 0x${prng.hex(4)};`,
+    `  return Object.freeze({`,
   ];
   plausibleCommentsInjected += 1;
 
@@ -118,7 +126,7 @@ export function generateBpeTokenAmplifier(
       `  ${id}: (${i + 1} ^ 0x${prng.hex(4)})${commentNote},`,
     );
   }
-  lines.push(`});`);
+  lines.push(`  });`, `}`);
 
   const code = lines.join("\n");
   const rawUtf8Bytes = Buffer.byteLength(code, "utf8");

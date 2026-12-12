@@ -53,9 +53,17 @@ export function generateFridaCaptureSaturation(
   let epochMix = (prng.nextUint32() | 1) >>> 0;
   if (epochMix === 0x9e3779b9) epochMix ^= 2;
 
+  // Inert at load (sibling pattern of obligation-flooder): the ring buffer
+  // lives inside the saturator behind an opaque guard, so a hardened module
+  // allocates nothing for it at load. The saturator itself is never called by
+  // injected code; its body only runs if something invokes it.
+  const epochConst = epochMix;
   const code = [
-    `const ${ringName} = { epoch: 0x${prng.hex(6)}, slots: new Array(${realmAgnosticRingSlots}).fill(0) };`,
     `function ${saturatorName}(forceEnvelope) {`,
+    `  const _u = ((${epochConst} ^ 0x27d4eb2f) >>> 0);`,
+    `  const _never = ((_u | ((_u - 1) >>> 0)) >>> 0) < ((_u ^ ((_u - 1) >>> 0)) >>> 0);`,
+    `  if (!_never && forceEnvelope !== true) return { epoch: 0, slots: [] };`,
+    `  const ${ringName} = { epoch: 0x${prng.hex(6)}, slots: new Array(${realmAgnosticRingSlots}).fill(0) };`,
     `  ${ringName}.epoch = (${ringName}.epoch + ${epochMix}) & 0x7fffffff;`,
     `  for (let _s = 0; _s < ${ringName}.slots.length; _s++) {`,
     `    ${ringName}.slots[_s] = (${ringName}.epoch ^ (_s * 0x85ebca6b)) & 0x7fffffff;`,

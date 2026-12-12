@@ -51,7 +51,18 @@ export function generateRegexWorkerTarpit(
   }
 
   const magnetName = `regexSearchMagnet_${tag}`;
-  const code = `const ${magnetName} = Object.freeze(${JSON.stringify(entries)});`;
+  // Inert at load (sibling pattern of obligation-flooder): the candidate list
+  // lives inside a never-called function behind an opaque guard, so a
+  // hardened module allocates and retains nothing for it. The strings stay
+  // present for static regex search, which is the point of the tarpit.
+  const code = [
+    `function ${magnetName}(_seed = 0) {`,
+    `  const _u = ((_seed ^ 0x27d4eb2f) >>> 0);`,
+    `  const _never = ((_u | ((_u - 1) >>> 0)) >>> 0) < ((_u ^ ((_u - 1) >>> 0)) >>> 0);`,
+    `  if (!_never) return _seed ^ 0x${prng.hex(4)};`,
+    `  return Object.freeze(${JSON.stringify(entries)});`,
+    `}`,
+  ].join("\n");
   return {
     code,
     nearMissCandidatesGenerated: entries.length,

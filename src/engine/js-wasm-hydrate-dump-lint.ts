@@ -15,8 +15,18 @@
  * re-enter JS. This gate does not implement white-box crypto.
  */
 
+import { constants } from "node:fs";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { withoutKnownBlaOutputs } from "../core/output-registry.js";
 
@@ -266,8 +276,39 @@ export function lintJsWasmHydrateDumpSource(
 }
 
 /**
- * A file past the read ceiling was never inspected. The gate cannot clear it,
- * so it says so instead of reading the whole file to lint its window.
+ * Read at most the scan window instead of materialising the whole file. The
+ * character window is applied by {@link lintJsWasmHydrateDumpSource}, so read
+ * enough bytes to always exceed it (UTF-8 is at most 4 bytes per code point)
+ * and let that function set `truncated` — a multi-GB bundle named by an
+ * explicit path would otherwise be loaded whole before the window applied.
+ * Mirrors `readJsAesScanPrefix` in `js-aes-unwrap-lint.ts`.
+ */
+function readHydrateScanPrefix(abs: string): string {
+  const limit = MAX_SCAN_CHARS * 4 + 4;
+  const fd = openSync(abs, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile()) {
+      throw new Error(`js-wasm-hydrate-dump target is not a regular file: ${abs}`);
+    }
+    const length = Math.min(stats.size, limit);
+    const buf = Buffer.allocUnsafe(length);
+    let offset = 0;
+    while (offset < length) {
+      const read = readSync(fd, buf, offset, length - offset, offset);
+      if (read <= 0) break;
+      offset += read;
+    }
+    return (offset === length ? buf : buf.subarray(0, offset)).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * A file past the read ceiling still has its head linted (see
+ * {@link readHydrateScanPrefix}); this report is retained only for callers
+ * that need the oversized shape explicitly.
  */
 function buildOversizedInputReport(abs: string, bytes: number): JsWasmHydrateDumpReport {
   return {
@@ -306,7 +347,11 @@ export function lintJsWasmHydrateDumpFile(filePath: string): JsWasmHydrateDumpRe
     throw new Error(`js-wasm-hydrate-dump target is not a regular file: ${abs}`);
   }
   if (stats.size > MAX_HYDRATE_DUMP_INPUT_BYTES) {
-    return buildOversizedInputReport(abs, stats.size);
+    // Oversized bundles are the common shape (minified output routinely
+    // exceeds 8 MiB), so skipping the file whole would fail it open. Lint
+    // the bounded head instead; `lintJsWasmHydrateDumpSource` marks the
+    // report truncated because only the window was examined.
+    return lintJsWasmHydrateDumpSource(readHydrateScanPrefix(abs), { path: abs });
   }
   return lintJsWasmHydrateDumpSource(readFileSync(abs, "utf8"), { path: abs });
 }

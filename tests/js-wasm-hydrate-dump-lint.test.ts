@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildTestJsWasmHydrateDumpFootgun,
   intensityEnforcesJsWasmHydrateDumpRefusal,
   JS_WASM_HYDRATE_DUMP_SCHEMA,
+  lintJsWasmHydrateDumpFile,
   lintJsWasmHydrateDumpSource,
 } from "../src/engine/js-wasm-hydrate-dump-lint.js";
 
@@ -66,6 +69,26 @@ describe("js-wasm-hydrate-dump lint (red-blue round-5)", () => {
     const report = lintJsWasmHydrateDumpSource(noLayout);
     expect(report.shouldRefuseBankrupt).toBe(false);
     expect(report.hasMemoryBufferRead).toBe(true);
+  });
+
+  it("lints the head of an oversized file instead of skipping it whole", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-hydrate-oversized-"));
+    try {
+      const footgun = buildTestJsWasmHydrateDumpFootgun({});
+      // Head carries the footgun; padding pushes the file past the 8 MiB read
+      // ceiling. The head must still be linted (and refused), not skipped.
+      const oversized = `${footgun}\n${"// pad\n".repeat(1_300_000)}`;
+      const file = join(dir, "bundle.js");
+      writeFileSync(file, oversized, "utf8");
+      const report = lintJsWasmHydrateDumpFile(file);
+      expect(report.shouldRefuseBankrupt).toBe(true);
+      expect(report.truncated).toBe(true);
+      expect(report.findings.map((f) => f.id)).not.toContain(
+        "js-wasm-hydrate-dump-input-oversized",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("does not refuse unlock-in-WASM host (R6 shape)", () => {

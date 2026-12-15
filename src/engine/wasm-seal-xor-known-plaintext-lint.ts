@@ -287,6 +287,19 @@ export function lintWasmSealXorKnownPlaintextBuffer(
     }
   }
 
+  // SF-18: a truncated scan never reads as clean.
+  if (truncated && !findings.some((f) => f.id === "wasm-seal-xor-discovery-truncated")) {
+    findings.push({
+      id: "wasm-seal-xor-discovery-truncated",
+      severity: "error",
+      summary: "WASM seal-XOR scan window was truncated; the tail beyond the window was not linted and may hide a known-plaintext pack.",
+      evidence: `scanBytes=${MAX_SCAN_BYTES}`,
+      offset: MAX_SCAN_BYTES,
+      rounds: 0,
+      clen: 0,
+    });
+  }
+
   const looksExposed = findings.length > 0;
   const shouldRefuseBankrupt = findings.some((f) => f.severity === "error");
   const advice = shouldRefuseBankrupt
@@ -404,7 +417,7 @@ function buildDiscoveryGapReport(
     findings: [
       {
         id: "wasm-seal-xor-discovery-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `WASM seal-XOR discovery did not lint every .wasm candidate under ${root}; ` +
           "the inventory is incomplete, so an empty result is not a clean scan.",
@@ -414,10 +427,10 @@ function buildDiscoveryGapReport(
         clen: 0,
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     oneLineAdvice:
-      `WARNING: WASM seal-XOR discovery is incomplete (${notes.length} cut-off(s)); ` +
+      `ERROR: WASM seal-XOR discovery is incomplete (${notes.length} cut-off(s)); ` +
       "raise the walk limits or lint the remaining modules directly before treating the artifact as clean.",
   };
 }

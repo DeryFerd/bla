@@ -359,6 +359,19 @@ export function lintWasmXorMaskSidecarBuffer(
     }
   }
 
+  // SF-18: a truncated scan never reads as clean.
+  if (truncated && !findings.some((f) => f.id === "wasm-xor-mask-discovery-truncated")) {
+    findings.push({
+      id: "wasm-xor-mask-discovery-truncated",
+      severity: "error",
+      summary: "WASM XOR-mask scan window was truncated; the tail beyond the window was not linted and may hide a masked pack.",
+      evidence: `scanBytes=${MAX_SCAN_BYTES}`,
+      offset: MAX_SCAN_BYTES,
+      blobLen: 0,
+      maskLen: 0,
+    });
+  }
+
   const looksExposed = findings.length > 0;
   const shouldRefuseBankrupt = findings.some((f) => f.severity === "error");
   const advice = shouldRefuseBankrupt
@@ -469,7 +482,7 @@ function buildDiscoveryGapReport(
     findings: [
       {
         id: "wasm-xor-mask-discovery-truncated",
-        severity: "warning",
+        severity: "error",
         summary:
           `WASM XOR-mask sidecar discovery did not lint every .wasm candidate under ${root}; ` +
           "the inventory is incomplete, so an empty result is not a clean scan.",
@@ -479,10 +492,10 @@ function buildDiscoveryGapReport(
         maskLen: 0,
       },
     ],
-    looksExposed: false,
-    shouldRefuseBankrupt: false,
+    looksExposed: true,
+    shouldRefuseBankrupt: true,
     oneLineAdvice:
-      `WARNING: WASM XOR-mask sidecar discovery is incomplete (${notes.length} cut-off(s)); ` +
+      `ERROR: WASM XOR-mask sidecar discovery is incomplete (${notes.length} cut-off(s)); ` +
       "raise the walk limits or lint the remaining modules directly before treating the artifact as clean.",
   };
 }

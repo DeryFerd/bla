@@ -156,14 +156,16 @@ export function inspectElectronFusesBuffer(
   const offsets: number[] = [];
   let sentinelScanTruncated = false;
   let from = 0;
+  // SF-21: the scan cap must sit far above any legitimate decoy population
+  // (BLA plants 34) so a real block can never hide behind it. Hitting the cap
+  // still reports truncation honestly instead of answering "absent".
+  const MAX_SENTINELS_SCANNED = 4096;
   while (from <= bytes.length - ELECTRON_FUSE_SENTINEL_BYTES.length) {
     const found = bytes.indexOf(ELECTRON_FUSE_SENTINEL_BYTES, from);
     if (found < 0) break;
     offsets.push(found);
     from = found + 1;
-    if (offsets.length >= 128) {
-      // A buffer holding exactly 128 sentinels is complete; only a scan that
-      // stopped with more sentinels remaining makes the count a lower bound.
+    if (offsets.length >= MAX_SENTINELS_SCANNED) {
       sentinelScanTruncated = bytes.indexOf(ELECTRON_FUSE_SENTINEL_BYTES, from) >= 0;
       break;
     }

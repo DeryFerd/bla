@@ -17,6 +17,43 @@ export function isNodeSqliteAvailable(): boolean {
   return cachedAvailable;
 }
 
+export interface SqliteProbeResult {
+  readonly available: boolean;
+  readonly reason?: string;
+}
+
+/**
+ * Load `DatabaseSync` when available; otherwise report *why* so callers can
+ * record a degraded/truncated marker instead of silently proceeding (which
+ * would hide an incomplete scan, violating the visibility contract).
+ */
+export function tryGetDatabaseSyncClassWithReason(): SqliteProbeResult {
+  if (cachedClass !== undefined) {
+    return { available: cachedClass !== null };
+  }
+  try {
+    const mod = require("node:sqlite") as { DatabaseSync?: typeof DatabaseSync };
+    if (
+      typeof mod.DatabaseSync !== "function" ||
+      typeof mod.DatabaseSync.prototype?.function !== "function"
+    ) {
+      cachedClass = null;
+      return {
+        available: false,
+        reason: `node:sqlite DatabaseSync with custom scalar function() support requires Node ^22.23.4 or >=24.0.0 (current runtime: ${process.version})`,
+      };
+    }
+    cachedClass = mod.DatabaseSync;
+    return { available: true };
+  } catch (err) {
+    cachedClass = null;
+    return {
+      available: false,
+      reason: `node:sqlite unavailable: ${(err as Error).message} (current runtime: ${process.version})`,
+    };
+  }
+}
+
 /**
  * Load `DatabaseSync` when available; return `null` on unsupported runtimes
  * (Node < 22.23.4, `--no-experimental-sqlite`, or missing `function` API).

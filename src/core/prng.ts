@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
   realisticIdentifier,
   type IdentifierStyle,
@@ -32,8 +32,15 @@ export class SeededPrng {
   #state: number;
   readonly seedString: string;
 
-  constructor(seed: string | number = "bla-default-seed-v1") {
-    this.seedString = String(seed);
+  constructor(seed?: string | number) {
+    // No explicit seed → draw from the OS CSPRNG so two seedless builds never
+    // share a decoy stream (cross-project fingerprinting). An explicit seed
+    // (including the empty string) is honored verbatim for reproducible builds.
+    const seedString =
+      seed === undefined
+        ? randomBytes(16).toString("hex")
+        : String(seed);
+    this.seedString = seedString;
     const digest = createHash("sha256").update(this.seedString).digest();
     this.#state = digest.readUInt32LE(0) ^ digest.readUInt32LE(4) ^ 0x9e3779b9;
     if (this.#state === 0) this.#state = 0x6d2b79f5;

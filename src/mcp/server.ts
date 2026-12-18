@@ -5,6 +5,7 @@ import { verifyManifestFile } from "../core/manifest-verify.js";
 import { inspectReleaseExposure } from "../core/release-exposure.js";
 import { detectArtifactFormat } from "../core/detector.js";
 import { registerBlaOutput } from "../core/output-registry.js";
+import { assertSafeOutDir } from "../core/output-path.js";
 import type { ArtifactFormat, ProtectionIntensity } from "../core/types.js";
 import { auditTarget } from "../engine/auditor.js";
 import { protectTarget, resolveProtectOutputPath } from "../engine/protector.js";
@@ -1931,6 +1932,26 @@ function withoutCoverageContract(value: unknown): unknown {
   return rest;
 }
 
+/**
+ * Collect every coverageContract found anywhere in a nested report so a
+ * consumer can see the coverage contract for each artifact instead of only
+ * the one deduplicated copy kept at the top level.
+ */
+function collectCoverageContracts(value: unknown, out: Record<string, unknown>[]): void {
+  if (typeof value !== "object" || value === null) return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectCoverageContracts(item, out);
+    return;
+  }
+  const rec = value as Record<string, unknown>;
+  if (rec.coverageContract !== undefined) {
+    out.push(rec.coverageContract);
+  }
+  for (const [, child] of Object.entries(rec)) {
+    collectCoverageContracts(child, out);
+  }
+}
+
 function compactArtifactReport(report: unknown): unknown {
   if (typeof report !== "object" || report === null) return report;
   let out = { ...(report as Record<string, unknown>) };
@@ -1988,6 +2009,15 @@ function compactArtifactReport(report: unknown): unknown {
       };
     }
     out = { ...out, coverageContract: contract };
+
+    // Preserve every nested coverage contract so consumers can see the
+    // coverage contract for each artifact instead of only the single
+    // deduplicated copy kept at the top level.
+    const nestedContracts: Record<string, unknown>[] = [];
+    collectCoverageContracts(out, nestedContracts);
+    if (nestedContracts.length > 0) {
+      out.coverageContracts = nestedContracts;
+    }
   }
   return out;
 }
@@ -3115,6 +3145,15 @@ export async function handleMcpRequest(
           payload = benchmark;
           refused = !benchmark.overallPassed;
         } else if (name === "bla_emit_headers") {
+          // Same output-path admission as the CLI's emit-headers --output:
+          // refuse filesystem roots, VCS/dependency dirs, symlinked ancestors,
+          // and paths outside the project unless explicitly allowed.
+          const outDir = typeof args.out_dir === "string" && args.out_dir.trim()
+            ? args.out_dir.trim()
+            : undefined;
+          if (outDir !== undefined) {
+            assertSafeOutDir(outDir);
+          }
           payload = handlers.emitCompileTimeNativeHeader(
             args.language as NativeHeaderLanguage,
             {

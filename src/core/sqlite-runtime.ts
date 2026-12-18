@@ -6,6 +6,11 @@ const require = createRequire(import.meta.url);
 let cachedAvailable: boolean | undefined;
 let cachedClass: typeof DatabaseSync | null | undefined;
 
+export interface SqliteProbeResult {
+  readonly available: boolean;
+  readonly reason?: string;
+}
+
 /**
  * Probe whether the current Node runtime exposes a usable `node:sqlite`
  * `DatabaseSync` with custom scalar `function()` support (Node ^22.23.4 || >=24).
@@ -15,11 +20,6 @@ export function isNodeSqliteAvailable(): boolean {
   if (cachedAvailable !== undefined) return cachedAvailable;
   cachedAvailable = tryGetDatabaseSyncClass() !== null;
   return cachedAvailable;
-}
-
-export interface SqliteProbeResult {
-  readonly available: boolean;
-  readonly reason?: string;
 }
 
 /**

@@ -318,25 +318,33 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
   }
 
   // 9. Electron ASAR archive: Pickles header (uint32LE(0) === 4, uint32LE(12) === jsonLen)
+  // Check magic bytes first to avoid format confusion via extension spoofing.
   if (
-    ext === ".asar" ||
-    (header.length >= 16 &&
-      header.readUInt32LE(0) === 4 &&
-      header.subarray(16).toString("utf8").trimStart().startsWith('{"files"'))
+    header.length >= 16 &&
+    header.readUInt32LE(0) === 4 &&
+    header.subarray(16).toString("utf8").trimStart().startsWith('{"files"')
   ) {
+    return "electron-asar";
+  }
+  // Fallback to extension check for ASAR files without valid magic bytes
+  if (ext === ".asar") {
     return "electron-asar";
   }
 
   // 10. Safetensors model artifact: `.safetensors` or 8-byte uint64 LE header size followed by `{"`
+  // Check magic bytes first to avoid format confusion via extension spoofing.
   if (
-    ext === ".safetensors" ||
-    (header.length >= 10 &&
-      header[8] === 0x7b &&
-      header[9] === 0x22 &&
-      header.readUInt32LE(4) === 0 &&
-      header.readUInt32LE(0) > 2 &&
-      header.readUInt32LE(0) < 100_000_000)
+    header.length >= 10 &&
+    header[8] === 0x7b &&
+    header[9] === 0x22 &&
+    header.readUInt32LE(4) === 0 &&
+    header.readUInt32LE(0) > 2 &&
+    header.readUInt32LE(0) < 100_000_000
   ) {
+    return "model-safetensors";
+  }
+  // Fallback to extension check
+  if (ext === ".safetensors") {
     return "model-safetensors";
   }
 
@@ -352,15 +360,19 @@ export function detectArtifactFormat(targetPath: string): ArtifactFormat {
   }
 
   // 12. CPython `.pyc` bytecode (magic bytes 0x0d 0x0a at offset 2..3)
+  // Check magic bytes first to avoid format confusion via extension spoofing.
   if (
-    ext === ".pyc" ||
-    (header.length >= 16 &&
-      header[2] === 0x0d &&
-      header[3] === 0x0a &&
-      header.readUInt16LE(0) >= 3000 &&
-      header.readUInt16LE(0) < 4000 &&
-      header.readUInt32LE(4) <= 3)
+    header.length >= 16 &&
+    header[2] === 0x0d &&
+    header[3] === 0x0a &&
+    header.readUInt16LE(0) >= 3000 &&
+    header.readUInt16LE(0) < 4000 &&
+    header.readUInt32LE(4) <= 3
   ) {
+    return "python-pyc";
+  }
+  // Fallback to extension check
+  if (ext === ".pyc") {
     return "python-pyc";
   }
 

@@ -2996,7 +2996,12 @@ function hardenProjectCore(
   let agentWeaveAssessment: AgentWeaveAssessment | undefined;
   if (weaveableDiscovered.length > 0 || options.requireAgentWeave === true) {
     try {
-      const weaveVerify = verifyWeaveTarget(absDir, { maxTargets: maxArtifacts });
+      // The requireAgentWeave gate asks for a real weave verdict: never let the
+      // lexical post-harden exemption hide defects in unwoven source.
+      const weaveVerify = verifyWeaveTarget(absDir, {
+        maxTargets: maxArtifacts,
+        ...(options.requireAgentWeave === true ? { strict: true } : {}),
+      });
       // Detect stale build outputs when Host Agent edited `src/` but forgot to rebuild `dist/`/`build/`/`out/`.
       let staleBuildMessage: string | undefined;
       if (options.requireAgentWeave === true) {

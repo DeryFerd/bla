@@ -174,7 +174,9 @@ export function defendTarget(
 
   // Enforce Agent-First Closed Loop when requireAgentWeave is set
   if (options.requireAgentWeave === true) {
-    const weaveVerify = verifyWeaveTarget(absInput);
+    // This gate asks for a real weave verdict: never let the lexical
+    // post-harden exemption hide defects in unwoven source.
+    const weaveVerify = verifyWeaveTarget(absInput, { strict: true });
     if (weaveVerify.files.length > 0 && !weaveVerify.overallPassed) {
       const actionDetails = weaveVerify.agentActions
         .slice(0, 5)

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { protectTarget } from "../src/engine/protector.js";
 import { verifyTarget } from "../src/engine/verifier.js";
+import { bindWasmSidecarEntanglement } from "../src/shields/runtime/sidecar-entangle.js";
 
 const tempDirs: string[] = [];
 
@@ -192,5 +193,53 @@ describe("verify sidecar proof from an integrity-coverage matrix", () => {
 
     const explicit = verifyTarget(target, undefined, { sidecarEntangleEnabled: true });
     expect(explicit.checks.some((c) => c.id === "sidecar-sibling-digest-integrity")).toBe(false);
+  });
+
+  it("verifies a WASM note-bound sidecar on the matrix path instead of trusting the matrix alone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bla-verify-wasm-matrix-note-"));
+    tempDirs.push(dir);
+    const wasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+      0x03, 0x02, 0x01, 0x00,
+      0x07, 0x11, 0x01, 0x0d, 0x63, 0x6f, 0x6d, 0x70,
+      0x75, 0x74, 0x65, 0x5f, 0x73, 0x63, 0x6f, 0x72,
+      0x65, 0x00, 0x00,
+      0x0a, 0x0c, 0x01, 0x0a, 0x00, 0x20, 0x00, 0x41,
+      0x2a, 0x6c, 0x41, 0x07, 0x6a, 0x0b,
+    ]);
+    const bound = bindWasmSidecarEntanglement({
+      entryPath: "core.wasm",
+      sidecarPaths: ["sib.bin"],
+      seedTag: "verify-matrix-note-wasm",
+      entryBytes: wasm,
+      sidecarBytes: [Buffer.from("wasm-sidecar\n")],
+    });
+    const target = join(dir, "core.wasm");
+    const sibling = join(dir, "sib.bin");
+    writeFileSync(target, bound.bytes);
+    writeFileSync(sibling, "wasm-sidecar\n");
+    writeFileSync(
+      join(dir, "integrity-coverage.json"),
+      JSON.stringify({
+        schema: "bla-integrity-coverage/v1",
+        expectedSha256: { "core.wasm": createHash("sha256").update(bound.bytes).digest("hex") },
+      }),
+      "utf8",
+    );
+
+    // Intact sibling: the matrix pins the target and the embedded note holds.
+    const intact = verifyTarget(target, undefined, { autoDetectBindings: true });
+    expect(
+      intact.checks.find((c) => c.id === "sidecar-sibling-digest-integrity")?.passed ?? true,
+    ).toBe(true);
+
+    // Alter the bound sibling. The matrix alone still passes; the artifact's
+    // own bla.sidecar.v1 note must be checked and fail.
+    writeFileSync(sibling, "wasm-tampered\n");
+    const tampered = verifyTarget(target, undefined, { autoDetectBindings: true });
+    const check = tampered.checks.find((c) => c.id === "sidecar-sibling-digest-integrity");
+    expect(check?.passed).toBe(false);
+    expect(tampered.overallPassed).toBe(false);
   });
 });

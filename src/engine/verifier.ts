@@ -285,6 +285,45 @@ function asarClaimsSidecarBinding(bytes: Buffer): boolean {
   }
 }
 
+/**
+ * True when the artifact itself carries an embedded sidecar note (WASM
+ * `bla.sidecar.v1` custom section, `.pyc` marshal trailer, GGUF metadata KV,
+ * Safetensors `__metadata__`, DEX string pool, SQLite schema comment, or the
+ * Bun companion note). The note is the artifact's own strip⇒fail claim; a
+ * coverage matrix that pins only the target cannot substitute for verifying it,
+ * so the matrix path checks the note whenever one is present.
+ */
+function artifactCarriesSidecarNote(
+  absTarget: string,
+  format: ArtifactFormat,
+  targetBytes: Buffer,
+): boolean {
+  try {
+    switch (format) {
+      case "wasm":
+        return readWasmCustomSectionContent(targetBytes, WASM_SIDECAR_SECTION_NAME) !== null;
+      case "python-pyc":
+        return extractPycSidecarMarshalNote(targetBytes) !== null;
+      case "model-gguf":
+        return extractGgufSidecarMetadataNote(targetBytes) !== null;
+      case "model-safetensors":
+        return extractSafetensorsSidecarMetadataNote(targetBytes) !== null;
+      case "android-dex":
+        return extractDexSidecarStringPoolNote(targetBytes) !== null;
+      case "sqlite":
+        return extractSqliteSidecarSchemaComment(targetBytes) !== null;
+      case "native-elf":
+      case "native-macho":
+      case "native-pe":
+        return existsSync(`${absTarget}${BUN_SIDECAR_COMPANION_SUFFIX}`);
+      default:
+        return false;
+    }
+  } catch {
+    return false;
+  }
+}
+
 function verifyBoundSidecarsOffline(
   absTarget: string,
   format: ArtifactFormat,
@@ -408,6 +447,31 @@ function verifyClaimedSidecars(
     requireArtifactClaim &&
     format === "electron-asar" &&
     asarClaimsSidecarBinding(targetBytes)
+  ) {
+    try {
+      const result = verifySidecarTarget(absTarget);
+      return result.ok
+        ? { applicable: true, ok: true }
+        : { applicable: true, ok: false, reason: result.reason };
+    } catch (err) {
+      return {
+        applicable: true,
+        ok: false,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  // On the matrix path the note-based formats still carry their own strip⇒fail
+  // claim: a matrix that pins only the target must not hide a tampered or
+  // missing bound sibling. Check the embedded note whenever the artifact
+  // actually carries one; an artifact with no note is not demanded one here
+  // (a loader hook or a sibling declaration can bind without a note).
+  if (
+    requireArtifactClaim &&
+    format !== "electron-asar" &&
+    OFFLINE_SIDECAR_FORMATS.has(format) &&
+    artifactCarriesSidecarNote(absTarget, format, targetBytes)
   ) {
     try {
       const result = verifySidecarTarget(absTarget);

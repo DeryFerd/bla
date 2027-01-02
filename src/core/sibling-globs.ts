@@ -30,7 +30,11 @@ const MAX_GLOB_WILDCARDS_PER_SEGMENT = 3;
 export function globToRegExp(pattern: string): RegExp {
   let out = "";
   let chainedWildcards = 0;
-  let chainedGlobstars = 0;
+  // Globstar fragments are counted over the whole pattern, not only the
+  // consecutive run: `**/a/**/a/.../z` resets a consecutive-run counter on the
+  // literal `a` but still compiles to k ambiguous `(?:.*/)?` fragments that
+  // backtrack exponentially on a failing path.
+  let globstarFragments = 0;
   const rejectTooComplex = (): never => {
     // The pattern is project/config-supplied; echo only a clipped head so a
     // pathological pattern cannot flood the tool error that reports it.
@@ -59,25 +63,24 @@ export function globToRegExp(pattern: string): RegExp {
           i = end;
           // A `**/` segment is itself a wildcard that can absorb any number of
           // separators. Resetting the counter here let `**/**/**/**/x` chain
-          // unbounded `(?:.*/)?` fragments and backtrack exponentially.
-          chainedGlobstars += 1;
-          if (chainedGlobstars > MAX_GLOB_WILDCARDS_PER_SEGMENT) rejectTooComplex();
+          // unbounded `(?:.*/)?` fragments and backtrack exponentially; the
+          // fragments also multiply across literals (`**/a/**/a/...`), so the
+          // budget is for the whole pattern.
+          globstarFragments += 1;
+          if (globstarFragments > MAX_GLOB_WILDCARDS_PER_SEGMENT) rejectTooComplex();
           chainedWildcards = 0;
         } else {
           out += ".*";
           i = end - 1;
-          chainedGlobstars = 0;
           countWildcard();
         }
       } else {
         out += "[^/]*";
         i = end - 1;
-        chainedGlobstars = 0;
         countWildcard();
       }
       continue;
     }
-    if (ch !== "?") chainedGlobstars = 0;
     if (ch === "?") {
       out += "[^/]";
       continue;

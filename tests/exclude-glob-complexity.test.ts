@@ -73,6 +73,22 @@ describe("compileExcludeMatcher glob cost", () => {
     );
   });
 
+  it("refuses a pattern that interleaves literals between globstar segments", () => {
+    // One literal between `**/` segments resets the consecutive-globstar
+    // counter, so `**/a/**/a/.../z` used to compile each `**/` to an ambiguous
+    // `(?:.*/)?` fragment that backtracks exponentially on a failing path
+    // (measured k=8 ≈ 8 s, k=10 > 90 s). Count globstar segments over the
+    // whole pattern instead of only the consecutive run.
+    expect(() => globToRegExp(`${"**/a/".repeat(8)}z`)).toThrow(/glob pattern too complex/);
+    expect(() => compileExcludeMatcher([`${"**/a/".repeat(8)}z`])).toThrow(
+      /glob pattern too complex/,
+    );
+    // A few interleaved globstars still compile and match.
+    expect(compileExcludeMatcher(["**/a/**/b"])?.("x/a/y/b")).toBe(true);
+    expect(compileExcludeMatcher(["**/a/**/b"])?.("a/b")).toBe(true);
+    expect(compileExcludeMatcher(["**/a/**/b"])?.("x/a/y/c")).toBe(false);
+  });
+
   it("keeps a few globstars and normal a/**/b patterns working", () => {
     expect(compileExcludeMatcher(["a/**/b"])?.("a/x/y/b")).toBe(true);
     expect(compileExcludeMatcher(["a/**/b"])?.("a/b")).toBe(true);

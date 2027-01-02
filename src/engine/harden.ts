@@ -822,10 +822,39 @@ function isWithin(root: string, path: string): boolean {
   return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
+/**
+ * Directory names that hold hand-written source in every common project
+ * layout. A project config travels with a cloned repository, so its `input`
+ * must not turn such a tree into a "configured build root": apply would then
+ * promote hardened bytes straight over the source it was built from.
+ */
+const SOURCE_TREE_DIR_NAMES = new Set([
+  "src",
+  "lib",
+  "source",
+  "sources",
+  "app",
+  "include",
+  "packages",
+  "cmd",
+  "pkg",
+  "internal",
+]);
+
+function isSourceTreePath(projectRoot: string, path: string): boolean {
+  const rel = relative(projectRoot, path);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false;
+  return rel.split(sep).some((segment) => SOURCE_TREE_DIR_NAMES.has(segment.toLowerCase()));
+}
+
 function configuredBuildRoot(projectRoot: string, config: BlaProjectConfig | undefined): string | undefined {
   if (!config?.input) return undefined;
   const path = resolve(projectRoot, config.input);
-  return path !== projectRoot && isWithin(projectRoot, path) ? path : undefined;
+  if (path === projectRoot || !isWithin(projectRoot, path)) return undefined;
+  // `input` names a custom build-output directory (e.g. `./shipped`); a source
+  // tree is never a build root apply may overwrite.
+  if (isSourceTreePath(projectRoot, path)) return undefined;
+  return path;
 }
 
 function resolveSearchRoots(absRoot: string, configuredRoot?: string): {

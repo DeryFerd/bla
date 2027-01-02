@@ -1126,44 +1126,56 @@ function auditTargetUncached(
     } else if (format === "electron-asar") {
       vulnerableVectors.add("electron-ipc-bridge");
       vulnerableVectors.add("archive-inventory");
-      const virtualFiles = unpackAsarBuffer(rawBytes);
-      const limits = new Set<string>();
-      const uncertainties = new Set<string>();
-      let visitedAstNodes = 0;
-      let totalFunctions = 0;
-      let decoyFns = 0;
-      let staticResolved = 0;
-      let staticOpaque = 0;
-      let ipcTotal = 0;
-      let ipcPaired = 0;
-      let ipcAmbig = 0;
-      let routes = 0;
-      let decoyRoutes = 0;
-      let obligationNodes = 0;
-      let chaff = 0;
-      let memberParseStatus: MemberParseStatus = "complete";
-
-      for (const vf of virtualFiles) {
-        if ([".js", ".mjs", ".cjs"].includes(extname(vf.relativePath))) {
-          const sub = analyzeJsSourceForAudit(vf.content.toString("utf8"), vf.relativePath);
-          memberParseStatus = mergeMemberParseStatus(memberParseStatus, sub.sim.parseStatus);
-          sub.sim.triggeredResourceLimits.forEach((l) => limits.add(l));
-          sub.sim.semanticUncertainties.forEach((u) => uncertainties.add(u));
-          visitedAstNodes += sub.sim.visitedAstNodes;
-          totalFunctions += sub.sim.totalFunctions;
-          decoyFns += sub.sim.decoyFunctionsDetectedAsReal;
-          staticResolved += sub.sim.staticStringsResolved;
-          staticOpaque += sub.sim.staticStringsOpaque;
-          ipcTotal += sub.sim.ipcChannelsTotal;
-          ipcPaired += sub.sim.ipcChannelsPairedUniquely;
-          ipcAmbig += sub.sim.ipcChannelsAmbiguousOrDynamic;
-          routes += sub.sim.routesDiscovered;
-          decoyRoutes += sub.sim.decoyRoutesHarvested;
-          obligationNodes += sub.sim.obligationLedgerNodes;
-          chaff += sub.sim.architecturalChaffPayloads;
-          exposedItems.push(...sub.exposed);
-          sub.vectors.forEach((v) => vulnerableVectors.add(v));
-        }
+      let virtualFiles: ReturnType<typeof unpackAsarBuffer> | undefined;
+      try {
+        virtualFiles = unpackAsarBuffer(rawBytes);
+      } catch (error) {
+        // A malformed or unsupported archive is a coverage gap, not a crash:
+        // name it and return a partial report (sibling branches catch their
+        // parse errors the same way).
+        unreadableFiles.push(
+          `${basename(absPath)}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        sim = { ...sim, parseStatus: "partial" };
+      }
+      if (virtualFiles !== undefined) {
+        const limits = new Set<string>();
+        const uncertainties = new Set<string>();
+        let visitedAstNodes = 0;
+        let totalFunctions = 0;
+        let decoyFns = 0;
+        let staticResolved = 0;
+        let staticOpaque = 0;
+        let ipcTotal = 0;
+        let ipcPaired = 0;
+        let ipcAmbig = 0;
+        let routes = 0;
+        let decoyRoutes = 0;
+        let obligationNodes = 0;
+        let chaff = 0;
+        let memberParseStatus: MemberParseStatus = "complete";
+  
+        for (const vf of virtualFiles) {
+          if ([".js", ".mjs", ".cjs"].includes(extname(vf.relativePath))) {
+            const sub = analyzeJsSourceForAudit(vf.content.toString("utf8"), vf.relativePath);
+            memberParseStatus = mergeMemberParseStatus(memberParseStatus, sub.sim.parseStatus);
+            sub.sim.triggeredResourceLimits.forEach((l) => limits.add(l));
+            sub.sim.semanticUncertainties.forEach((u) => uncertainties.add(u));
+            visitedAstNodes += sub.sim.visitedAstNodes;
+            totalFunctions += sub.sim.totalFunctions;
+            decoyFns += sub.sim.decoyFunctionsDetectedAsReal;
+            staticResolved += sub.sim.staticStringsResolved;
+            staticOpaque += sub.sim.staticStringsOpaque;
+            ipcTotal += sub.sim.ipcChannelsTotal;
+            ipcPaired += sub.sim.ipcChannelsPairedUniquely;
+            ipcAmbig += sub.sim.ipcChannelsAmbiguousOrDynamic;
+            routes += sub.sim.routesDiscovered;
+            decoyRoutes += sub.sim.decoyRoutesHarvested;
+            obligationNodes += sub.sim.obligationLedgerNodes;
+            chaff += sub.sim.architecturalChaffPayloads;
+            exposedItems.push(...sub.exposed);
+            sub.vectors.forEach((v) => vulnerableVectors.add(v));
+          }
       }
 
       sim = {
@@ -1184,6 +1196,7 @@ function auditTargetUncached(
         obligationLedgerNodes: Math.max(1, obligationNodes),
         architecturalChaffPayloads: chaff,
       };
+      }
     } else if (format === "wasm") {
       vulnerableVectors.add("wasm-wat-interface");
       const info = inspectWasmBinary(rawBytes);
@@ -1601,35 +1614,47 @@ function auditTargetUncached(
       };
     } else if (format === "archive-zip" || format === "android-apk") {
       vulnerableVectors.add("archive-inventory");
-      const entries = readZipEntries(rawBytes);
-      const manifestEntry = entries.find((e) =>
-        e.name.endsWith("bla-attestation-manifest.json"),
-      );
-      let validManifest = false;
-      if (manifestEntry) {
-        try {
-          const parsed = JSON.parse(manifestEntry.data.toString("utf8")) as Record<string, unknown>;
-          // Composition, not presence: a manifest named like the shield's
-          // with a string `schema` field is a self-assertion any zip can
-          // plant. Require the exact shape protectZipOrApkBuffer writes
-          // (schema id, protected flag, delegation, and the three payload
-          // collections it always emits).
-          validManifest =
-            typeof parsed === "object" &&
-            parsed !== null &&
-            parsed.schema === "bla-archive-enclave-shield/v1" &&
-            parsed.protected === true &&
-            parsed.enclave_delegation === "hardware_tee_ring0" &&
-            Array.isArray(parsed.manifests) &&
-            parsed.manifests.length > 0 &&
-            Array.isArray(parsed.canaryTokens) &&
-            parsed.canaryTokens.length > 0 &&
-            Array.isArray(parsed.diagnostics) &&
-            parsed.diagnostics.length > 0 &&
-            typeof parsed.membersHardened === "number";
-        } catch {
-          validManifest = false;
-        }
+      let entries: ReturnType<typeof readZipEntries> | undefined;
+      try {
+        entries = readZipEntries(rawBytes);
+      } catch (error) {
+        // A malformed or unsupported archive is a coverage gap, not a crash:
+        // name it and return a partial report (sibling branches catch their
+        // parse errors the same way).
+        unreadableFiles.push(
+          `${basename(absPath)}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        sim = { ...sim, parseStatus: "partial" };
+      }
+      if (entries !== undefined) {
+        const manifestEntry = entries.find((e) =>
+          e.name.endsWith("bla-attestation-manifest.json"),
+        );
+        let validManifest = false;
+        if (manifestEntry) {
+          try {
+            const parsed = JSON.parse(manifestEntry.data.toString("utf8")) as Record<string, unknown>;
+            // Composition, not presence: a manifest named like the shield's
+            // with a string `schema` field is a self-assertion any zip can
+            // plant. Require the exact shape protectZipOrApkBuffer writes
+            // (schema id, protected flag, delegation, and the three payload
+            // collections it always emits).
+            validManifest =
+              typeof parsed === "object" &&
+              parsed !== null &&
+              parsed.schema === "bla-archive-enclave-shield/v1" &&
+              parsed.protected === true &&
+              parsed.enclave_delegation === "hardware_tee_ring0" &&
+              Array.isArray(parsed.manifests) &&
+              parsed.manifests.length > 0 &&
+              Array.isArray(parsed.canaryTokens) &&
+              parsed.canaryTokens.length > 0 &&
+              Array.isArray(parsed.diagnostics) &&
+              parsed.diagnostics.length > 0 &&
+              typeof parsed.membersHardened === "number";
+          } catch {
+            validManifest = false;
+          }
       }
       const decoyEntryCount = entries.filter(
         (e) =>
@@ -1664,6 +1689,7 @@ function auditTargetUncached(
           : Math.max(2, entries.length),
         architecturalChaffPayloads: isProtected ? 6 : 0,
       };
+      }
     } else if (format === "sourcemap") {
       vulnerableVectors.add("sourcemap-recovery");
       const text = rawBytes.toString("utf8");

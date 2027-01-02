@@ -2382,6 +2382,26 @@ function protectTargetInner(
     protectionWarnings.push(`browserSelfSeal binding was requested but not installed: ${reason}.`);
   }
 
+  // A requested sidecar-entangle binding that did not ship must say so: the
+  // single-file protect/defend path only binds explicit sidecarEntanglePaths
+  // (which no CLI or MCP surface supplies), so `sidecar_entangle: true` there
+  // used to return success with no binding and no warning.
+  if (
+    options.sidecarEntangle === true &&
+    !sidecarEntangleApplied &&
+    format !== "directory" &&
+    !protectionWarnings.some((w) => /sidecar-entangle/i.test(w))
+  ) {
+    const requestedPaths = (options.sidecarEntanglePaths ?? []).length;
+    const reason =
+      requestedPaths === 0
+        ? "no sidecarEntanglePaths were supplied"
+        : `${sidecarEntangleSkipped.size} requested sidecar path(s) could not be bound`;
+    protectionWarnings.push(
+      `sidecar-entangle binding was requested but not applied (${reason}); the output carries no strip⇒fail binding.`,
+    );
+  }
+
   if (format !== "directory" && absOutput !== absInput) {
     try {
       const inputMode = statSync(absInput).mode & 0o777;
